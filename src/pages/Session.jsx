@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { sessions } from '../data/sessions'
+import { sessions, UNIT_INFO } from '../data/sessions'
 import { saveSubmission, getStudentSubmissions, markSessionComplete } from '../lib/supabase'
 import TextInput from '../components/activities/TextInput'
 import Quiz from '../components/activities/Quiz'
@@ -9,6 +9,8 @@ import VoiceRecorder from '../components/activities/VoiceRecorder'
 import MindMap from '../components/activities/MindMap'
 import Checklist from '../components/activities/Checklist'
 import PhotoUpload from '../components/activities/PhotoUpload'
+import HerdImmunitySim from '../components/activities/HerdImmunitySim'
+import MaterialViewer from '../components/materials/MaterialViewer'
 import Toast from '../components/layout/Toast'
 
 export default function Session({ student }) {
@@ -66,14 +68,15 @@ export default function Session({ student }) {
     const props = { activity: act, saved, isSaving, onSave: (content) => handleSave(act.id, content), student }
 
     switch (act.type) {
-      case 'text_input':  return <TextInput {...props} />
-      case 'quiz':        return <Quiz {...props} />
-      case 'sketch':      return <SketchPad {...props} />
-      case 'voice':       return <VoiceRecorder {...props} />
-      case 'mindmap':     return <MindMap {...props} />
-      case 'checklist':   return <Checklist {...props} />
+      case 'text_input':   return <TextInput {...props} />
+      case 'quiz':         return <Quiz {...props} />
+      case 'sketch':       return <SketchPad {...props} />
+      case 'voice':        return <VoiceRecorder {...props} />
+      case 'mindmap':      return <MindMap {...props} />
+      case 'checklist':    return <Checklist {...props} />
       case 'photo_upload': return <PhotoUpload {...props} />
-      default:            return null
+      case 'simulator':    return <HerdImmunitySim {...props} />
+      default:             return null
     }
   }
 
@@ -120,22 +123,28 @@ export default function Session({ student }) {
               </div>
             </div>
 
-            {/* 학습 자료 카드들 */}
-            {session.materials.map((mat, i) => (
-              <div className="card" key={i} style={{marginBottom:16}}>
-                <div style={styles.matHeader}>
-                  <span style={{fontSize:28}}>{mat.emoji}</span>
-                  <span style={styles.matTitle}>{mat.title}</span>
+            {/* 학습 자료 (PDF, 이미지 또는 팩트 카드) */}
+            {session.materials.map((mat, i) => {
+              if (mat.type === 'pdf' || mat.type === 'image') {
+                return <MaterialViewer key={i} material={mat} />
+              }
+
+              return (
+                <div className="card" key={i} style={{marginBottom:16}}>
+                  <div style={styles.matHeader}>
+                    <span style={{fontSize:28}}>{mat.emoji || '💡'}</span>
+                    <span style={styles.matTitle}>{mat.title}</span>
+                  </div>
+                  <div style={styles.matContent}>
+                    {mat.content?.split('\n').map((line, li) => (
+                      <p key={li} style={{marginBottom: line === '' ? 8 : 4, color: line.startsWith('•') || line.match(/^[🌟📌💡❌✅🔵🟡📏⏱️🐀😰📛🌍👶👾🧫🏰💉]/) ? 'var(--text)' : 'inherit'}}>
+                        {line}
+                      </p>
+                    ))}
+                  </div>
                 </div>
-                <div style={styles.matContent}>
-                  {mat.content.split('\n').map((line, li) => (
-                    <p key={li} style={{marginBottom: line === '' ? 8 : 4, color: line.startsWith('•') || line.match(/^[🌟📌💡❌✅🔵🟡📏⏱️🐀😰📛🌍👶😰📛]/) ? 'var(--text)' : 'inherit'}}>
-                      {line}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            ))}
+              )
+            })}
 
             <button className="btn btn-primary" style={{width:'100%', justifyContent:'center', marginTop:8}} onClick={()=>setActiveTab('do')}>
               활동 시작하기 →
@@ -196,12 +205,12 @@ export default function Session({ student }) {
                 <div style={{fontSize:48, marginBottom:12}}>🎉</div>
                 <div style={{fontWeight:900, fontSize:20, color:'var(--secondary)', marginBottom:8}}>{session.id}차시 완료!</div>
                 <div style={{color:'var(--text-light)', marginBottom:20}}>수고했어요! 다음 차시로 이동할까요?</div>
-                {session.id < 12 && (
+                {session.id < UNIT_INFO.totalSessions && (
                   <Link to={`/session/${session.id + 1}`} className="btn btn-primary">
                     {session.id + 1}차시 이동 →
                   </Link>
                 )}
-                {session.id === 12 && (
+                {session.id === UNIT_INFO.totalSessions && (
                   <Link to="/portfolio" className="btn btn-secondary">
                     📚 나의 포트폴리오 보기
                   </Link>
@@ -240,4 +249,3 @@ const styles = {
   actInstruction: { fontSize:14, color:'var(--text-light)', marginBottom:16, lineHeight:1.6 },
   completedBox: { background:'linear-gradient(135deg,#EDFAF3,#FFF9EC)', borderRadius:20, padding:'32px 24px', textAlign:'center' },
 }
-

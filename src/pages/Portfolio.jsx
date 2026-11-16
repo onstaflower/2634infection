@@ -129,13 +129,13 @@ export default function Portfolio({ student, onLogout }) {
           )
         })}
 
-        {/* 최종 핵심질문 답변 (12차시) */}
-        {submissions[12]?.['act_12_1']?.text && (
+        {/* 최종 핵심질문 답변 (마지막 차시) */}
+        {submissions[UNIT_INFO.totalSessions]?.[`act_${UNIT_INFO.totalSessions}_1`]?.text && (
           <div className="card" style={styles.finalAnswer}>
             <div style={{fontSize:32, marginBottom:12}}>🌟</div>
             <h3 style={{fontWeight:900, fontSize:18, marginBottom:8}}>핵심질문 최종 답변</h3>
             <p style={{fontSize:12, color:'white', opacity:0.8, marginBottom:16}}>{UNIT_INFO.coreQuestion}</p>
-            <div style={styles.finalText}>{submissions[12]['act_12_1'].text}</div>
+            <div style={styles.finalText}>{submissions[UNIT_INFO.totalSessions][`act_${UNIT_INFO.totalSessions}_1`].text}</div>
           </div>
         )}
       </main>

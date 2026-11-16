@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { getAllStudents, getStudentFullData } from '../lib/supabase'
-import { sessions } from '../data/sessions'
+import { sessions, UNIT_INFO } from '../data/sessions'
 
 const TEACHER_PW = '3406'
 
@@ -55,7 +55,7 @@ export default function Teacher() {
     <style>body{font-family:'Noto Sans KR',sans-serif;padding:20px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ddd;padding:8px;text-align:center} th{background:#FF8C69;color:white}</style></head>
     <body><h1>🦠 감염병 단원 학생 제출 현황</h1><p>출력일: ${new Date().toLocaleDateString('ko-KR')}</p>
     <table><thead><tr><th>학년</th><th>반</th><th>모둠</th><th>번호</th><th>이름</th><th>완료 차시</th><th>가입일</th></tr></thead>
-    <tbody>${students.map(s=>`<tr><td>${s.grade}</td><td>${s.class}</td><td>${s.group_num||'-'}</td><td>${s.number}</td><td>${s.name}</td><td>${s.session_progress?.length||0}/12</td><td>${new Date(s.created_at).toLocaleDateString('ko-KR')}</td></tr>`).join('')}
+    <tbody>${students.map(s=>`<tr><td>${s.grade}</td><td>${s.class}</td><td>${s.group_num||'-'}</td><td>${s.number}</td><td>${s.name}</td><td>${s.session_progress?.length||0}/${UNIT_INFO.totalSessions}</td><td>${new Date(s.created_at).toLocaleDateString('ko-KR')}</td></tr>`).join('')}
     </tbody></table></body></html>`
     const blob = new Blob([content], { type: 'text/html;charset=utf-8;' })
     const a = document.createElement('a')
@@ -112,8 +112,8 @@ export default function Teacher() {
         <div style={styles.statGrid}>
           {[
             { label:'전체 학생', value: students.length, emoji:'👥' },
-            { label:'차시 완료율', value: `${students.length ? Math.round(students.reduce((a,s) => a + (s.session_progress?.length||0), 0) / (students.length * 12) * 100) : 0}%`, emoji:'📊' },
-            { label:'12차시 완료', value: students.filter(s => (s.session_progress?.length||0) >= 12).length, emoji:'🎉' },
+            { label:'차시 완료율', value: `${students.length ? Math.round(students.reduce((a,s) => a + (s.session_progress?.length||0), 0) / (students.length * UNIT_INFO.totalSessions) * 100) : 0}%`, emoji:'📊' },
+            { label:`${UNIT_INFO.totalSessions}차시 완료`, value: students.filter(s => (s.session_progress?.length||0) >= UNIT_INFO.totalSessions).length, emoji:'🎉' },
           ].map((stat, i) => (
             <div className="card" key={i} style={{textAlign:'center'}}>
               <div style={{fontSize:32, marginBottom:8}}>{stat.emoji}</div>
@@ -138,7 +138,7 @@ export default function Teacher() {
           <div style={styles.studentGrid}>
             {filteredStudents.map(student => {
               const done = student.session_progress?.length || 0
-              const pct = Math.round((done / 12) * 100)
+              const pct = Math.round((done / UNIT_INFO.totalSessions) * 100)
               return (
                 <div key={student.id} className="card" style={styles.studentCard} onClick={() => openDetail(student)}>
                   <div style={styles.studentHeader}>
@@ -149,7 +149,7 @@ export default function Teacher() {
                     <div className="progress-fill" style={{width:`${pct}%`}} />
                   </div>
                   <div style={{display:'flex', justifyContent:'space-between', fontSize:13}}>
-                    <span style={{color:'var(--text-light)'}}>{done}/12 차시</span>
+                    <span style={{color:'var(--text-light)'}}>{done}/{UNIT_INFO.totalSessions} 차시</span>
                     <span style={{fontWeight:700, color: pct===100 ? 'var(--secondary)' : 'var(--primary)'}}>{pct}%</span>
                   </div>
                   <div style={{...styles.sessionDots}}>

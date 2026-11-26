@@ -23,6 +23,7 @@ export default function Session({ student }) {
   const [toast, setToast] = useState(null)
   const [completed, setCompleted] = useState(false)
   const [activeTab, setActiveTab] = useState('learn') // 'learn' | 'do' | 'reflect'
+  const [selectedChoice, setSelectedChoice] = useState(0)
 
   const showToast = (msg, type='success') => { setToast({msg, type}); setTimeout(()=>setToast(null), 3000) }
 
@@ -155,7 +156,29 @@ export default function Session({ student }) {
         {/* 활동 */}
         {activeTab === 'do' && (
           <div style={{display:'flex', flexDirection:'column', gap:20}}>
-            {session.activities.map((act) => (
+            {session.choiceActivity && session.choiceOptions && (
+              <div className="card" style={{background:'linear-gradient(135deg, #EDF5FF, #F5F9FF)', border:'2px solid #7EB8F7'}}>
+                <div style={{fontWeight:800, fontSize:15, marginBottom:12, color:'var(--text)'}}>
+                  {session.choiceLabel || '활동을 선택하세요!'}
+                </div>
+                <div style={{display:'flex', gap:10, flexWrap:'wrap'}}>
+                  {session.choiceOptions.map((opt, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => setSelectedChoice(idx)}
+                      className={selectedChoice === idx ? 'btn btn-primary' : 'btn btn-secondary'}
+                      style={{flex:1, minWidth:160, justifyContent:'center'}}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {session.activities
+              .filter(act => !session.choiceActivity || act.choiceIndex === undefined || act.choiceIndex === selectedChoice)
+              .map((act) => (
               <div className="card" key={act.id}>
                 <div style={styles.actHeader}>
                   <h3 style={styles.actTitle}>{act.title}</h3>

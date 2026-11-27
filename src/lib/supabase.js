@@ -1,7 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = 'https://ouvfoiokkbejgcggdvma.supabase.co'
-const supabaseAnonKey = 'sb_publishable_ahZJ8TgTkzLrvYtEkQXsVQ_21WU2qJM'
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error('Supabase 환경 변수가 설정되지 않았습니다. .env 파일을 확인하세요.')
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey)
 
@@ -152,4 +156,48 @@ export async function getStudentFullData(studentId) {
   ])
 
   return { student, submissions, media }
+}
+
+/** [교사용] 전체 학생 + 모든 제출물/진행도/미디어 일괄 조회 */
+export async function getAllStudentsFullData() {
+  const [
+    { data: students, error: stuErr },
+    { data: submissions, error: subErr },
+    { data: progress, error: progErr },
+    { data: media, error: medErr },
+  ] = await Promise.all([
+    supabase.from('inf_students').select('*').order('class', { ascending: true }).order('number', { ascending: true }),
+    supabase.from('inf_submissions').select('*').order('session_number', { ascending: true }),
+    supabase.from('inf_session_progress').select('*'),
+    supabase.from('inf_media_uploads').select('*').order('created_at', { ascending: true }),
+  ])
+
+  if (stuErr) return { data: [], error: stuErr }
+
+  const subMap = new Map()
+  ;(submissions || []).forEach(sub => {
+    if (!subMap.has(sub.student_id)) subMap.set(sub.student_id, [])
+    subMap.get(sub.student_id).push(sub)
+  })
+
+  const progMap = new Map()
+  ;(progress || []).forEach(p => {
+    if (!progMap.has(p.student_id)) progMap.set(p.student_id, [])
+    progMap.get(p.student_id).push(p)
+  })
+
+  const medMap = new Map()
+  ;(media || []).forEach(m => {
+    if (!medMap.has(m.student_id)) medMap.set(m.student_id, [])
+    medMap.get(m.student_id).push(m)
+  })
+
+  const fullList = (students || []).map(student => ({
+    student,
+    submissions: subMap.get(student.id) || [],
+    progress: progMap.get(student.id) || [],
+    media: medMap.get(student.id) || [],
+  }))
+
+  return { data: fullList, error: subErr || progErr || medErr || null }
 }

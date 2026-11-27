@@ -1,8 +1,18 @@
-import { useState, useEffect } from 'react'
-import { getAllStudents, getStudentFullData } from '../lib/supabase'
+import { useState } from 'react'
+import { getAllStudents, getStudentFullData, getAllStudentsFullData } from '../lib/supabase'
 import { sessions, UNIT_INFO } from '../data/sessions'
+import {
+  downloadAllStudentsHTML,
+  downloadAllStudentsCombinedPDF,
+  downloadAllStudentsZipPDF,
+  downloadSingleStudentPDF,
+} from '../lib/exportPortfolio'
 
-const TEACHER_PW = '3406'
+const TEACHER_PW = import.meta.env.VITE_TEACHER_PASSWORD || ''
+
+if (!TEACHER_PW) {
+  console.warn('[경고] VITE_TEACHER_PASSWORD 환경 변수가 설정되지 않았습니다. 교사 대시보드에 접속할 수 없습니다.')
+}
 
 export default function Teacher() {
   const [auth, setAuth] = useState(false)
@@ -13,6 +23,11 @@ export default function Teacher() {
   const [selected, setSelected] = useState(null)
   const [detail, setDetail] = useState(null)
   const [filter, setFilter] = useState({ class: '', session: '' })
+  const [exportModal, setExportModal] = useState(false)
+  const [combinedFormat, setCombinedFormat] = useState('html') // 'html' | 'pdf'
+  const [targetStudentId, setTargetStudentId] = useState('')
+  const [exportProgress, setExportProgress] = useState(null) // { current, total, label } | null
+  const [exportError, setExportError] = useState('')
 
   const handleLogin = (e) => {
     e.preventDefault()
@@ -50,18 +65,77 @@ export default function Teacher() {
     a.click()
   }
 
-  const downloadHTML = () => {
-    const content = `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>감염병 학생 현황</title>
-    <style>body{font-family:'Noto Sans KR',sans-serif;padding:20px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ddd;padding:8px;text-align:center} th{background:#FF8C69;color:white}</style></head>
-    <body><h1>🦠 감염병 단원 학생 제출 현황</h1><p>출력일: ${new Date().toLocaleDateString('ko-KR')}</p>
-    <table><thead><tr><th>학년</th><th>반</th><th>모둠</th><th>번호</th><th>이름</th><th>완료 차시</th><th>가입일</th></tr></thead>
-    <tbody>${students.map(s=>`<tr><td>${s.grade}</td><td>${s.class}</td><td>${s.group_num||'-'}</td><td>${s.number}</td><td>${s.name}</td><td>${s.session_progress?.length||0}/${UNIT_INFO.totalSessions}</td><td>${new Date(s.created_at).toLocaleDateString('ko-KR')}</td></tr>`).join('')}
-    </tbody></table></body></html>`
-    const blob = new Blob([content], { type: 'text/html;charset=utf-8;' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `감염병_학생현황_${new Date().toISOString().slice(0,10)}.html`
-    a.click()
+  const openExportModal = () => {
+    setExportError('')
+    setExportProgress(null)
+    if (!targetStudentId && students.length > 0) {
+      setTargetStudentId(students[0].id)
+    }
+    setExportModal(true)
+  }
+
+  const handleDownloadCombined = async () => {
+    setExportError('')
+    setExportProgress({ current: 0, total: 1, label: '전체 학생 데이터를 불러오는 중...' })
+    try {
+      const { data: allData, error } = await getAllStudentsFullData()
+      if (error) throw error
+      if (!allData.length) {
+        setExportError('등록된 학생이 없습니다.')
+        setExportProgress(null)
+        return
+      }
+      if (combinedFormat === 'html') {
+        downloadAllStudentsHTML(allData)
+        setExportProgress({ current: 1, total: 1, label: 'HTML 파일 다운로드 완료!' })
+      } else {
+        await downloadAllStudentsCombinedPDF(allData, setExportProgress)
+      }
+    } catch (err) {
+      console.error(err)
+      setExportError('결과물 생성 중 오류가 발생했습니다. 다시 시도해 주세요.')
+      setExportProgress(null)
+    }
+  }
+
+  const handleDownloadZipAll = async () => {
+    setExportError('')
+    setExportProgress({ current: 0, total: 1, label: '전체 학생 데이터를 불러오는 중...' })
+    try {
+      const { data: allData, error } = await getAllStudentsFullData()
+      if (error) throw error
+      if (!allData.length) {
+        setExportError('등록된 학생이 없습니다.')
+        setExportProgress(null)
+        return
+      }
+      await downloadAllStudentsZipPDF(allData, setExportProgress)
+    } catch (err) {
+      console.error(err)
+      setExportError('개별 PDF ZIP 생성 중 오류가 발생했습니다.')
+      setExportProgress(null)
+    }
+  }
+
+  const handleDownloadSingleStudent = async (stuId) => {
+    const id = stuId || targetStudentId
+    if (!id) return
+    setExportError('')
+    setExportProgress({ current: 0, total: 1, label: '학생 데이터를 불러오는 중...' })
+    try {
+      const data = await getStudentFullData(id)
+      if (!data?.student) {
+        setExportError('학생 정보를 불러오지 못했습니다.')
+        setExportProgress(null)
+        return
+      }
+      const progRes = students.find(s => s.id === id)?.session_progress || []
+      await downloadSingleStudentPDF({ ...data, progress: progRes }, setExportProgress)
+    } catch (err) {
+      console.error(err)
+      setExportError('개별 PDF 생성 중 오류가 발생했습니다.')
+      setExportProgress(null)
+    }
   }
 
   // ── 비밀번호 화면 ── (비밀번호 절대 화면 노출 금지)
@@ -99,9 +173,9 @@ export default function Teacher() {
       <header style={styles.header}>
         <div style={styles.headerInner}>
           <div style={{fontWeight:900, fontSize:18}}>🏫 교사 대시보드 — 감염병 단원</div>
-          <div style={{display:'flex', gap:10}}>
-            <button onClick={downloadCSV} className="btn btn-secondary btn-sm">📥 CSV</button>
-            <button onClick={downloadHTML} className="btn btn-ghost btn-sm">🖨️ HTML</button>
+          <div style={{display:'flex', gap:10, flexWrap:'wrap'}}>
+            <button onClick={downloadCSV} className="btn btn-secondary btn-sm">📥 현황 CSV</button>
+            <button onClick={openExportModal} className="btn btn-primary btn-sm">📦 결과물 다운로드 (HTML/PDF)</button>
             <button onClick={() => setAuth(false)} className="btn btn-ghost btn-sm">로그아웃</button>
           </div>
         </div>
@@ -170,7 +244,16 @@ export default function Teacher() {
             <div style={styles.modal} onClick={e => e.stopPropagation()}>
               <div style={styles.modalHeader}>
                 <h3 style={{fontWeight:900, fontSize:18}}>{selected.grade}학년 {selected.class}반 {selected.number}번 {selected.name}</h3>
-                <button onClick={() => { setSelected(null); setDetail(null) }} style={{background:'none', border:'none', fontSize:20, cursor:'pointer'}}>✕</button>
+                <div style={{display:'flex', alignItems:'center', gap:8}}>
+                  <button
+                    onClick={() => handleDownloadSingleStudent(selected.id)}
+                    className="btn btn-primary btn-sm"
+                    disabled={!!exportProgress && exportProgress.current < exportProgress.total}
+                  >
+                    📄 PDF 저장
+                  </button>
+                  <button onClick={() => { setSelected(null); setDetail(null) }} style={{background:'none', border:'none', fontSize:20, cursor:'pointer'}}>✕</button>
+                </div>
               </div>
               <div style={{overflowY:'auto', maxHeight:'60vh'}}>
                 {sessions.map(session => {
@@ -193,6 +276,124 @@ export default function Teacher() {
                   )
                 })}
                 {!detail.submissions?.length && <p style={{color:'var(--text-light)', textAlign:'center', padding:20}}>아직 제출한 활동이 없어요.</p>}
+              </div>
+            </div>
+          </div>
+        )}
+        {/* 결과물 다운로드 센터 모달 */}
+        {exportModal && (
+          <div style={styles.modalOverlay} onClick={() => { if (!exportProgress || exportProgress.current >= exportProgress.total) setExportModal(false) }}>
+            <div style={{...styles.modal, maxWidth: 640}} onClick={e => e.stopPropagation()}>
+              <div style={styles.modalHeader}>
+                <h3 style={{fontWeight:900, fontSize:18}}>📦 학생 결과물 다운로드 센터</h3>
+                <button
+                  onClick={() => setExportModal(false)}
+                  disabled={!!exportProgress && exportProgress.current < exportProgress.total}
+                  style={{background:'none', border:'none', fontSize:20, cursor:'pointer'}}
+                >✕</button>
+              </div>
+
+              <div style={{overflowY:'auto', display:'flex', flexDirection:'column', gap:18}}>
+                <p style={{fontSize:13, color:'var(--text-light)', margin:0, lineHeight:1.6}}>
+                  등록된 <strong>모든 학생({students.length}명)</strong>의 1~{UNIT_INFO.totalSessions}차시 전체 활동(글, 퀴즈, 그림, 사진, 마인드맵, 체크리스트, 시뮬레이터, 녹음, 오늘 정리 및 미작성 양식)을 빠짐없이 저장합니다.
+                </p>
+
+                {/* 1번: 전체 학생 통합 다운로드 */}
+                <div style={styles.exportSection}>
+                  <div style={styles.exportTitle}>1️⃣ 전체 학생 결과물 한 번에 받기 (통합 1개 파일)</div>
+                  <div style={{display:'flex', gap:10, margin:'10px 0 12px', flexWrap:'wrap'}}>
+                    <label style={{...styles.formatOption, ...(combinedFormat==='html' ? styles.formatActive : {})}}>
+                      <input
+                        type="radio"
+                        name="combinedFormat"
+                        value="html"
+                        checked={combinedFormat==='html'}
+                        onChange={() => setCombinedFormat('html')}
+                      />
+                      <span>🌐 HTML 파일 (.html) — 빠름, 오디오 재생 가능</span>
+                    </label>
+                    <label style={{...styles.formatOption, ...(combinedFormat==='pdf' ? styles.formatActive : {})}}>
+                      <input
+                        type="radio"
+                        name="combinedFormat"
+                        value="pdf"
+                        checked={combinedFormat==='pdf'}
+                        onChange={() => setCombinedFormat('pdf')}
+                      />
+                      <span>📄 PDF 파일 (.pdf) — 인쇄/보관용</span>
+                    </label>
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    style={{width:'100%', justifyContent:'center'}}
+                    onClick={handleDownloadCombined}
+                    disabled={!!exportProgress && exportProgress.current < exportProgress.total}
+                  >
+                    {combinedFormat === 'html' ? '🌐 전체 학생 통합 HTML 다운로드' : '📄 전체 학생 통합 PDF 다운로드'}
+                  </button>
+                </div>
+
+                {/* 2번: 학생 개개인별 PDF 다운로드 */}
+                <div style={styles.exportSection}>
+                  <div style={styles.exportTitle}>2️⃣ 학생 개개인별 PDF 파일로 받기</div>
+
+                  <div style={{marginTop:10, paddingBottom:12, borderBottom:'1px dashed var(--border)'}}>
+                    <div style={{fontSize:13, fontWeight:700, marginBottom:6}}>• 전체 학생 개별 PDF 한 번에 받기 (ZIP 압축)</div>
+                    <button
+                      className="btn btn-secondary"
+                      style={{width:'100%', justifyContent:'center'}}
+                      onClick={handleDownloadZipAll}
+                      disabled={!!exportProgress && exportProgress.current < exportProgress.total}
+                    >
+                      🗜️ 모든 학생 개별 PDF 일괄 다운로드 (.zip)
+                    </button>
+                  </div>
+
+                  <div style={{marginTop:12}}>
+                    <div style={{fontSize:13, fontWeight:700, marginBottom:6}}>• 개별 학생 선택하여 PDF 받기</div>
+                    <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
+                      <select
+                        className="input"
+                        style={{flex:1, minWidth:180}}
+                        value={targetStudentId}
+                        onChange={e => setTargetStudentId(e.target.value)}
+                      >
+                        {students.map(s => (
+                          <option key={s.id} value={s.id}>
+                            {s.class}반 {s.number}번 {s.name} ({s.session_progress?.length || 0}/{UNIT_INFO.totalSessions}차시)
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => handleDownloadSingleStudent(targetStudentId)}
+                        disabled={!targetStudentId || (!!exportProgress && exportProgress.current < exportProgress.total)}
+                      >
+                        📄 선택 학생 PDF
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 진행률 및 에러 표시 */}
+                {exportProgress && (
+                  <div style={styles.progressBox}>
+                    <div style={{display:'flex', justifyContent:'space-between', fontSize:12, fontWeight:700, marginBottom:6}}>
+                      <span>{exportProgress.label}</span>
+                      <span>{exportProgress.current} / {exportProgress.total}</span>
+                    </div>
+                    <div className="progress-bar">
+                      <div
+                        className="progress-fill"
+                        style={{width:`${exportProgress.total ? Math.round((exportProgress.current / exportProgress.total) * 100) : 0}%`}}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {exportError && (
+                  <p style={{color:'var(--danger)', fontSize:13, fontWeight:700, margin:0}}>⚠️ {exportError}</p>
+                )}
               </div>
             </div>
           </div>
@@ -224,5 +425,10 @@ const styles = {
   detailSession: { borderLeft:'3px solid var(--primary)', paddingLeft:14, marginBottom:16 },
   detailSessionTitle: { fontWeight:700, fontSize:14, marginBottom:8, color:'var(--text)' },
   detailPortfolio: { background:'var(--primary-pale)', borderRadius:8, padding:'10px 12px', marginBottom:6 },
+  exportSection: { background:'#F8FAFC', border:'1px solid var(--border)', borderRadius:14, padding:16 },
+  exportTitle: { fontWeight:900, fontSize:15, color:'var(--text)' },
+  formatOption: { flex:1, minWidth:200, display:'flex', alignItems:'center', gap:8, padding:'10px 12px', border:'2px solid var(--border)', borderRadius:10, background:'white', cursor:'pointer', fontSize:13, fontWeight:600 },
+  formatActive: { borderColor:'var(--primary)', background:'#FFF5F0', color:'var(--primary)' },
+  progressBox: { background:'#EDF5FF', border:'1px solid #7EB8F7', borderRadius:10, padding:12 },
 }
 

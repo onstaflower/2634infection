@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { getAllStudents, getStudentFullData, getAllStudentsFullData } from '../lib/supabase'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { supabase, getAllStudents, getStudentFullData, getAllStudentsFullData } from '../lib/supabase'
 import { sessions, UNIT_INFO } from '../data/sessions'
 import {
   downloadAllStudentsHTML,
@@ -22,12 +22,35 @@ export default function Teacher() {
   const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState(null)
   const [detail, setDetail] = useState(null)
+  const [detailSessionFilter, setDetailSessionFilter] = useState('all')
+  const [lastSyncedAt, setLastSyncedAt] = useState(null)
   const [filter, setFilter] = useState({ class: '', session: '' })
   const [exportModal, setExportModal] = useState(false)
   const [combinedFormat, setCombinedFormat] = useState('html') // 'html' | 'pdf'
   const [targetStudentId, setTargetStudentId] = useState('')
   const [exportProgress, setExportProgress] = useState(null) // { current, total, label } | null
   const [exportError, setExportError] = useState('')
+  const selectedIdRef = useRef(null)
+
+  useEffect(() => {
+    selectedIdRef.current = selected?.id || null
+  }, [selected])
+
+  const loadStudents = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true)
+    const { data } = await getAllStudents()
+    if (data) setStudents(data)
+    setLastSyncedAt(new Date())
+    if (!silent) setLoading(false)
+  }, [])
+
+  const refreshSelectedDetail = useCallback(async (studentId) => {
+    if (!studentId) return
+    const data = await getStudentFullData(studentId)
+    if (selectedIdRef.current === studentId) {
+      setDetail(data)
+    }
+  }, [])
 
   const handleLogin = (e) => {
     e.preventDefault()
@@ -35,15 +58,41 @@ export default function Teacher() {
     else { setPwError('비밀번호가 맞지 않아요.'); setPwInput('') }
   }
 
-  const loadStudents = async () => {
-    setLoading(true)
-    const { data } = await getAllStudents()
-    setStudents(data || [])
-    setLoading(false)
-  }
+  // 실시간 구독(Supabase Realtime) + 10초 주기 자동 동기화
+  useEffect(() => {
+    if (!auth || !supabase) return
+
+    const syncAll = (changedStudentId) => {
+      loadStudents({ silent: true })
+      if (selectedIdRef.current && (!changedStudentId || changedStudentId === selectedIdRef.current)) {
+        refreshSelectedDetail(selectedIdRef.current)
+      }
+    }
+
+    const channel = supabase
+      .channel('teacher-dashboard-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_students' }, () => syncAll())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_submissions' }, (payload) => {
+        syncAll(payload.new?.student_id || payload.old?.student_id)
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_session_progress' }, (payload) => {
+        syncAll(payload.new?.student_id || payload.old?.student_id)
+      })
+      .subscribe()
+
+    const timer = setInterval(() => {
+      syncAll()
+    }, 10000)
+
+    return () => {
+      clearInterval(timer)
+      supabase.removeChannel(channel)
+    }
+  }, [auth, loadStudents, refreshSelectedDetail])
 
   const openDetail = async (student) => {
     setSelected(student)
+    setDetailSessionFilter('all')
     const data = await getStudentFullData(student.id)
     setDetail(data)
   }
@@ -204,7 +253,10 @@ export default function Teacher() {
             {[1,2,3,4,5,6].map(n=><option key={n} value={n}>{n}반</option>)}
           </select>
           <span style={{fontSize:14, color:'var(--text-light)', fontWeight:600}}>총 {filteredStudents.length}명</span>
-          <button onClick={loadStudents} className="btn btn-ghost btn-sm">🔄 새로고침</button>
+          <button onClick={() => loadStudents()} className="btn btn-ghost btn-sm">🔄 새로고침</button>
+          <span style={styles.liveBadge}>
+            🟢 실시간 동기화 중{lastSyncedAt ? ` (${lastSyncedAt.toLocaleTimeString('ko-KR')})` : ''}
+          </span>
         </div>
 
         {/* 학생 카드 그리드 */}
@@ -212,6 +264,7 @@ export default function Teacher() {
           <div style={styles.studentGrid}>
             {filteredStudents.map(student => {
               const done = student.session_progress?.length || 0
+              const subCount = student.submissions?.[0]?.count || 0
               const pct = Math.round((done / UNIT_INFO.totalSessions) * 100)
               return (
                 <div key={student.id} className="card" style={styles.studentCard} onClick={() => openDetail(student)}>
@@ -223,7 +276,7 @@ export default function Teacher() {
                     <div className="progress-fill" style={{width:`${pct}%`}} />
                   </div>
                   <div style={{display:'flex', justifyContent:'space-between', fontSize:13}}>
-                    <span style={{color:'var(--text-light)'}}>{done}/{UNIT_INFO.totalSessions} 차시</span>
+                    <span style={{color:'var(--text-light)'}}>{done}/{UNIT_INFO.totalSessions} 차시 · 활동 {subCount}건</span>
                     <span style={{fontWeight:700, color: pct===100 ? 'var(--secondary)' : 'var(--primary)'}}>{pct}%</span>
                   </div>
                   <div style={{...styles.sessionDots}}>
@@ -241,10 +294,21 @@ export default function Teacher() {
         {/* 상세보기 모달 */}
         {selected && detail && (
           <div style={styles.modalOverlay} onClick={() => { setSelected(null); setDetail(null) }}>
-            <div style={styles.modal} onClick={e => e.stopPropagation()}>
+            <div style={{...styles.modal, maxWidth: 780, maxHeight: '88vh'}} onClick={e => e.stopPropagation()}>
               <div style={styles.modalHeader}>
-                <h3 style={{fontWeight:900, fontSize:18}}>{selected.grade}학년 {selected.class}반 {selected.number}번 {selected.name}</h3>
+                <div>
+                  <h3 style={{fontWeight:900, fontSize:18, margin:0}}>{selected.grade}학년 {selected.class}반 {selected.number}번 {selected.name}</h3>
+                  <div style={{fontSize:12, color:'#2F855A', fontWeight:700, marginTop:4}}>
+                    🟢 실시간 반영 중 · 제출 활동 {detail.submissions?.length || 0}건
+                  </div>
+                </div>
                 <div style={{display:'flex', alignItems:'center', gap:8}}>
+                  <button
+                    onClick={() => refreshSelectedDetail(selected.id)}
+                    className="btn btn-ghost btn-sm"
+                  >
+                    🔄 새로고침
+                  </button>
                   <button
                     onClick={() => handleDownloadSingleStudent(selected.id)}
                     className="btn btn-primary btn-sm"
@@ -255,27 +319,75 @@ export default function Teacher() {
                   <button onClick={() => { setSelected(null); setDetail(null) }} style={{background:'none', border:'none', fontSize:20, cursor:'pointer'}}>✕</button>
                 </div>
               </div>
-              <div style={{overflowY:'auto', maxHeight:'60vh'}}>
-                {sessions.map(session => {
-                  const sessSubs = detail.submissions?.filter(s => s.session_number === session.id) || []
-                  const portText = sessSubs.find(s => s.activity_id === 'portfolio')?.content?.text
-                  if (!sessSubs.length) return null
+
+              {/* 차시 빠른 필터 */}
+              <div style={styles.detailTabRow}>
+                <button
+                  onClick={() => setDetailSessionFilter('all')}
+                  style={{...styles.detailTab, ...(detailSessionFilter === 'all' ? styles.detailTabActive : {})}}
+                >
+                  전체 차시
+                </button>
+                {sessions.map(s => {
+                  const hasSub = detail.submissions?.some(sub => sub.session_number === s.id)
                   return (
-                    <div key={session.id} style={styles.detailSession}>
+                    <button
+                      key={s.id}
+                      onClick={() => setDetailSessionFilter(String(s.id))}
+                      style={{
+                        ...styles.detailTab,
+                        ...(detailSessionFilter === String(s.id) ? styles.detailTabActive : {}),
+                        opacity: hasSub ? 1 : 0.55,
+                      }}
+                    >
+                      {s.id}차시{hasSub ? '●' : ''}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <div style={{overflowY:'auto', maxHeight:'66vh', paddingRight:4}}>
+                {sessions
+                  .filter(s => detailSessionFilter === 'all' || String(s.id) === detailSessionFilter)
+                  .map(session => {
+                  const sessSubs = detail.submissions?.filter(s => s.session_number === session.id) || []
+                  const subMap = {}
+                  sessSubs.forEach(s => { subMap[s.activity_id] = s.content })
+                  const portText = subMap['portfolio']?.text?.trim()
+                  if (detailSessionFilter === 'all' && !sessSubs.length) return null
+
+                  return (
+                    <div key={session.id} style={{...styles.detailSession, borderLeftColor: session.phaseColor || 'var(--primary)'}}>
                       <div style={styles.detailSessionTitle}>
                         {session.emoji} {session.id}차시 — {session.title}
+                        <span style={{fontSize:11, fontWeight:600, color:'var(--text-light)', marginLeft:8}}>({sessSubs.length}건 제출)</span>
                       </div>
-                      {portText && (
+
+                      {(session.activities || []).map(act => {
+                        const content = subMap[act.id]
+                        if (!content && detailSessionFilter === 'all') return null
+                        return (
+                          <div key={act.id} style={styles.detailActCard}>
+                            <div style={styles.detailActTitle}>{act.title}</div>
+                            {renderActivityPreview(act, content)}
+                          </div>
+                        )
+                      })}
+
+                      {portText ? (
                         <div style={styles.detailPortfolio}>
-                          <div style={{fontSize:11, fontWeight:700, color:'var(--text-light)', marginBottom:4}}>📝 포트폴리오</div>
-                          <p style={{fontSize:13, lineHeight:1.6}}>{portText}</p>
+                          <div style={{fontSize:11, fontWeight:800, color:'#B7791F', marginBottom:4}}>📝 오늘 배운 것 정리 (포트폴리오)</div>
+                          <p style={{fontSize:13, lineHeight:1.6, margin:0, whiteSpace:'pre-wrap'}}>{portText}</p>
                         </div>
+                      ) : (
+                        detailSessionFilter !== 'all' && <div style={styles.detailEmpty}>오늘 배운 것 정리: (미작성)</div>
                       )}
-                      <div style={{fontSize:11, color:'var(--text-light)'}}>{sessSubs.length}개 활동 제출</div>
                     </div>
                   )
                 })}
-                {!detail.submissions?.length && <p style={{color:'var(--text-light)', textAlign:'center', padding:20}}>아직 제출한 활동이 없어요.</p>}
+                {detailSessionFilter === 'all' && !detail.submissions?.length && (
+                  <p style={{color:'var(--text-light)', textAlign:'center', padding:24}}>아직 제출한 활동이 없어요.</p>
+                )}
               </div>
             </div>
           </div>
@@ -412,6 +524,7 @@ const styles = {
   main: { flex:1, maxWidth:1100, margin:'0 auto', padding:'28px 24px', width:'100%' },
   statGrid: { display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(160px, 1fr))', gap:16, marginBottom:28 },
   filterRow: { display:'flex', alignItems:'center', gap:12, marginBottom:20, flexWrap:'wrap' },
+  liveBadge: { marginLeft:'auto', fontSize:12, fontWeight:700, color:'#276749', background:'#E6FFFA', border:'1px solid #B2F5EA', padding:'4px 10px', borderRadius:20 },
   studentGrid: { display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(240px, 1fr))', gap:16 },
   studentCard: { cursor:'pointer', transition:'all 0.2s', padding:'18px' },
   studentHeader: { display:'flex', justifyContent:'space-between', alignItems:'center' },
@@ -421,14 +534,121 @@ const styles = {
   dot: { width:14, height:14, borderRadius:4, display:'inline-block' },
   modalOverlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.4)', zIndex:999, display:'flex', alignItems:'center', justifyContent:'center', padding:20 },
   modal: { background:'white', borderRadius:20, padding:'28px', maxWidth:600, width:'100%', maxHeight:'80vh', display:'flex', flexDirection:'column' },
-  modalHeader: { display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 },
-  detailSession: { borderLeft:'3px solid var(--primary)', paddingLeft:14, marginBottom:16 },
-  detailSessionTitle: { fontWeight:700, fontSize:14, marginBottom:8, color:'var(--text)' },
-  detailPortfolio: { background:'var(--primary-pale)', borderRadius:8, padding:'10px 12px', marginBottom:6 },
+  modalHeader: { display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16, gap:12 },
+  detailTabRow: { display:'flex', gap:6, flexWrap:'wrap', marginBottom:14, paddingBottom:10, borderBottom:'1px solid var(--border)' },
+  detailTab: { border:'1px solid var(--border)', background:'#F8FAFC', borderRadius:16, padding:'4px 10px', fontSize:12, fontWeight:700, cursor:'pointer', color:'var(--text-light)' },
+  detailTabActive: { background:'var(--primary)', borderColor:'var(--primary)', color:'white' },
+  detailSession: { borderLeft:'4px solid var(--primary)', paddingLeft:14, marginBottom:20 },
+  detailSessionTitle: { fontWeight:900, fontSize:15, marginBottom:10, color:'var(--text)' },
+  detailActCard: { background:'#F8FAFC', border:'1px solid var(--border)', borderRadius:10, padding:'10px 12px', marginBottom:8 },
+  detailActTitle: { fontWeight:800, fontSize:13, color:'#2D3748', marginBottom:6 },
+  detailActText: { fontSize:13, lineHeight:1.6, color:'#2D3142', whiteSpace:'pre-wrap', wordBreak:'break-word' },
+  detailEmpty: { fontSize:12, color:'#A0AEC0', fontStyle:'italic' },
+  detailPortfolio: { background:'#FFF9F0', border:'1px solid #FBD38D', borderRadius:8, padding:'10px 12px', marginTop:8 },
   exportSection: { background:'#F8FAFC', border:'1px solid var(--border)', borderRadius:14, padding:16 },
   exportTitle: { fontWeight:900, fontSize:15, color:'var(--text)' },
   formatOption: { flex:1, minWidth:200, display:'flex', alignItems:'center', gap:8, padding:'10px 12px', border:'2px solid var(--border)', borderRadius:10, background:'white', cursor:'pointer', fontSize:13, fontWeight:600 },
   formatActive: { borderColor:'var(--primary)', background:'#FFF5F0', color:'var(--primary)' },
   progressBox: { background:'#EDF5FF', border:'1px solid #7EB8F7', borderRadius:10, padding:12 },
+}
+
+function renderActivityPreview(act, content) {
+  if (!content) return <div style={styles.detailEmpty}>(미작성)</div>
+
+  switch (act.type) {
+    case 'text_input':
+      return content.text?.trim()
+        ? <div style={styles.detailActText}>{content.text}</div>
+        : <div style={styles.detailEmpty}>(미작성)</div>
+
+    case 'quiz': {
+      const ans = content.answers || {}
+      if (!Object.keys(ans).length) return <div style={styles.detailEmpty}>(미작성)</div>
+      return (
+        <div style={{display:'flex', flexDirection:'column', gap:6, fontSize:12.5}}>
+          {(act.questions || []).map((q, qi) => {
+            const picked = ans[qi]
+            const ok = picked === q.answer
+            return (
+              <div key={qi} style={{background:'white', border:'1px solid #E2E8F0', borderRadius:6, padding:'6px 8px'}}>
+                <div style={{fontWeight:700}}>{qi + 1}. {q.question}</div>
+                <div style={{marginTop:2, color: picked === undefined ? '#A0AEC0' : ok ? '#276749' : '#C53030'}}>
+                  학생 답: {picked !== undefined ? q.options?.[picked] : '(미응답)'}{' '}
+                  {picked !== undefined && (ok ? '⭕ 정답' : `❌ (정답: ${q.options?.[q.answer]})`)}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )
+    }
+
+    case 'sketch':
+      return content.dataUrl
+        ? <img src={content.dataUrl} alt={act.title} style={{maxWidth:'100%', maxHeight:240, borderRadius:8, border:'1px solid #E2E8F0', background:'white'}} />
+        : <div style={styles.detailEmpty}>(미작성)</div>
+
+    case 'photo_upload':
+      return content.imageUrl
+        ? <img src={content.imageUrl} alt={act.title} style={{maxWidth:'100%', maxHeight:240, borderRadius:8, border:'1px solid #E2E8F0', background:'white'}} />
+        : <div style={styles.detailEmpty}>(미작성)</div>
+
+    case 'mindmap': {
+      const branches = content.branches || {}
+      const keys = Object.keys(branches)
+      if (!keys.length) return <div style={styles.detailEmpty}>(미작성)</div>
+      return (
+        <div style={{fontSize:12.5}}>
+          <div style={{marginBottom:4, fontWeight:700}}>중심 주제: {act.centerTopic}</div>
+          {(act.branches || keys).map(b => {
+            const val = branches[b]
+            const text = Array.isArray(val) ? val.filter(Boolean).join(', ') : (val || '')
+            return (
+              <div key={b} style={{padding:'3px 0'}}>
+                <strong>• {b}:</strong> {text || <span style={styles.detailEmpty}>(미작성)</span>}
+              </div>
+            )
+          })}
+        </div>
+      )
+    }
+
+    case 'checklist': {
+      const checked = content.checked || {}
+      return (
+        <ul style={{listStyle:'none', padding:0, margin:0, fontSize:12.5}}>
+          {(act.items || []).map((item, idx) => (
+            <li key={idx} style={{marginBottom:3, color: checked[idx] ? '#276749' : '#718096', fontWeight: checked[idx] ? 700 : 400}}>
+              {checked[idx] ? '☑' : '☐'} {item}
+            </li>
+          ))}
+        </ul>
+      )
+    }
+
+    case 'simulator': {
+      const res = content.simResult
+      return (
+        <div style={{fontSize:12.5, lineHeight:1.6}}>
+          <div><strong>백신 접종률:</strong> {content.vaccineRate ?? '-'}%</div>
+          <div><strong>결과:</strong> {res ? `전체 ${res.total ?? '-'}명 / 보호 ${res.protected ?? res.safe ?? '-'}명 / 감염 ${res.infected ?? '-'}명` : '기록 없음'}</div>
+          <div><strong>관찰 소감:</strong> {content.observation?.trim() || <span style={styles.detailEmpty}>(미작성)</span>}</div>
+        </div>
+      )
+    }
+
+    case 'voice':
+      return (
+        <div style={{fontSize:12.5, lineHeight:1.6}}>
+          <div><strong>음성 텍스트:</strong> {content.transcript?.trim() || <span style={styles.detailEmpty}>(텍스트 없음)</span>}</div>
+          {content.audioUrl && (
+            <audio controls src={content.audioUrl} style={{width:'100%', maxWidth:380, height:36, marginTop:6}} />
+          )}
+        </div>
+      )
+
+    default:
+      return <pre style={{fontSize:12, margin:0, whiteSpace:'pre-wrap'}}>{JSON.stringify(content, null, 2)}</pre>
+  }
 }
 

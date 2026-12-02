@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { sessions, UNIT_INFO } from '../data/sessions'
-import { saveSubmission, getStudentSubmissions, markSessionComplete } from '../lib/supabase'
+import { saveSubmission, getStudentSubmissions, markSessionComplete, getSessionProgress } from '../lib/supabase'
 import TextInput from '../components/activities/TextInput'
 import Quiz from '../components/activities/Quiz'
 import SketchPad from '../components/activities/SketchPad'
@@ -24,19 +24,27 @@ export default function Session({ student }) {
   const [completed, setCompleted] = useState(false)
   const [activeTab, setActiveTab] = useState('learn') // 'learn' | 'do' | 'reflect'
   const [selectedChoice, setSelectedChoice] = useState(0)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  const [completing, setCompleting] = useState(false)
 
   const showToast = (msg, type='success') => { setToast({msg, type}); setTimeout(()=>setToast(null), 3000) }
 
-  // 기존 답변 불러오기
+  // 기존 답변 + 완료 여부 불러오기 (불러오기 전에는 활동 칸을 그리지 않아 빈칸 덮어쓰기 방지)
   useEffect(() => {
     if (!session) return
-    getStudentSubmissions(student.id).then(({ data }) => {
-      if (!data) return
-      const mine = data.filter(d => d.session_number === sessionNum)
-      const loaded = {}
-      mine.forEach(d => { loaded[d.activity_id] = d.content })
-      setAnswers(loaded)
+    let alive = true
+    setLoaded(false); setLoadError(false); setAnswers({}); setCompleted(false); setSelectedChoice(0)
+    Promise.all([getStudentSubmissions(student.id), getSessionProgress(student.id)]).then(([subs, prog]) => {
+      if (!alive) return
+      if (subs.error) { setLoadError(true); return }
+      const loadedAnswers = {}
+      ;(subs.data || []).filter(d => d.session_number === sessionNum).forEach(d => { loadedAnswers[d.activity_id] = d.content })
+      setAnswers(loadedAnswers)
+      setCompleted((prog.data || []).some(p => p.session_number === sessionNum))
+      setLoaded(true)
     })
+    return () => { alive = false }
   }, [student.id, sessionNum, session])
 
   const handleSave = useCallback(async (activityId, content) => {
@@ -53,10 +61,14 @@ export default function Session({ student }) {
   const handleComplete = async () => {
     // 포트폴리오 답변 저장
     const portfolioAnswer = answers['portfolio'] || {}
+    setCompleting(true)
     if (portfolioAnswer.text) {
-      await saveSubmission({ studentId: student.id, sessionNumber: sessionNum, activityId: 'portfolio', content: portfolioAnswer })
+      const { error } = await saveSubmission({ studentId: student.id, sessionNumber: sessionNum, activityId: 'portfolio', content: portfolioAnswer })
+      if (error) { setCompleting(false); showToast('정리 내용 저장 실패. 다시 눌러주세요.', 'error'); return }
     }
-    await markSessionComplete(student.id, sessionNum)
+    const { error } = await markSessionComplete(student.id, sessionNum)
+    setCompleting(false)
+    if (error) { showToast('완료 저장 실패. 인터넷 연결을 확인하고 다시 눌러주세요.', 'error'); return }
     setCompleted(true)
     showToast('🎉 차시를 완료했어요!', 'success')
   }
@@ -154,7 +166,15 @@ export default function Session({ student }) {
         )}
 
         {/* 활동 */}
-        {activeTab === 'do' && (
+        {activeTab !== 'learn' && !loaded && (
+          <div className="card" style={{textAlign:'center', padding:32, color:'var(--text-light)'}}>
+            {loadError ? (
+              <>⚠️ 저장된 내용을 불러오지 못했어요. <button className="btn btn-secondary btn-sm" onClick={() => window.location.reload()}>다시 불러오기</button></>
+            ) : '⏳ 내가 저장한 내용을 불러오는 중...'}
+          </div>
+        )}
+
+        {activeTab === 'do' && loaded && (
           <div style={{display:'flex', flexDirection:'column', gap:20}}>
             {session.choiceActivity && session.choiceOptions && (
               <div className="card" style={{background:'linear-gradient(135deg, #EDF5FF, #F5F9FF)', border:'2px solid #7EB8F7'}}>
@@ -197,7 +217,7 @@ export default function Session({ student }) {
         )}
 
         {/* 성찰 / 포트폴리오 */}
-        {activeTab === 'reflect' && (
+        {activeTab === 'reflect' && loaded && (
           <div>
             <div className="card" style={{marginBottom:20}}>
               <h3 className="section-title">📝 오늘 배운 것 정리 (포트폴리오)</h3>
@@ -220,8 +240,8 @@ export default function Session({ student }) {
             </div>
 
             {!completed ? (
-              <button className="btn btn-primary btn-lg" style={{width:'100%', justifyContent:'center'}} onClick={handleComplete}>
-                🎉 {session.id}차시 완료!
+              <button className="btn btn-primary btn-lg" style={{width:'100%', justifyContent:'center'}} onClick={handleComplete} disabled={completing}>
+                {completing ? '저장 중...' : `🎉 ${session.id}차시 완료!`}
               </button>
             ) : (
               <div style={styles.completedBox}>

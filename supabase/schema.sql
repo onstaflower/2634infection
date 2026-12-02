@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS inf_session_progress (
 -- ================================================================
 -- RLS (Row Level Security) 설정
 -- ================================================================
+--
+-- ⚠️ 보안 현황 안내
+-- 현재 앱은 Supabase Auth를 사용하지 않고 클라이언트에서 anon 키로 직접 DB에 접근합니다.
+-- 따라서 RLS에서 auth.uid() / auth.role()을 사용할 수 없어,
+-- "학생 본인만 접근" 수준의 제한은 현재 구조에서는 적용할 수 없습니다.
+-- (클라이언트가 student_id를 위조하면 우회 가능)
+--
+-- 향후 Supabase Auth 도입 시 아래 "예시: Auth 기반 정책" 섹션의 정책으로 교체하시기 바랍니다.
+-- 현재는 앱 동작을 위해 모든 테이블에 읽기/쓰기 권한을 허용합니다.
 
 ALTER TABLE inf_students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inf_submissions ENABLE ROW LEVEL SECURITY;
@@ -68,6 +77,38 @@ CREATE POLICY "inf_media_all" ON inf_media_uploads FOR ALL TO anon USING (true) 
 
 DROP POLICY IF EXISTS "inf_progress_all" ON inf_session_progress;
 CREATE POLICY "inf_progress_all" ON inf_session_progress FOR ALL TO anon USING (true) WITH CHECK (true);
+
+-- ================================================================
+-- 예시: Supabase Auth 도입 시 적용할 RLS 정책 (미적용)
+-- ================================================================
+-- 아래 정책들은 Supabase Auth (auth.uid())를 사용할 때 활성화합니다.
+-- 현재는 주석 처리되어 있으며, auth 기반 인증 도입 후 적용하세요.
+
+-- /*
+-- DROP POLICY IF EXISTS "inf_students_own" ON inf_students;
+-- CREATE POLICY "inf_students_own" ON inf_students
+--   FOR ALL TO authenticated
+--   USING (auth.uid()::text = id::text)
+--   WITH CHECK (auth.uid()::text = id::text);
+
+-- DROP POLICY IF EXISTS "inf_submissions_own" ON inf_submissions;
+-- CREATE POLICY "inf_submissions_own" ON inf_submissions
+--   FOR ALL TO authenticated
+--   USING (student_id = auth.uid())
+--   WITH CHECK (student_id = auth.uid());
+
+-- DROP POLICY IF EXISTS "inf_media_own" ON inf_media_uploads;
+-- CREATE POLICY "inf_media_own" ON inf_media_uploads
+--   FOR ALL TO authenticated
+--   USING (student_id = auth.uid())
+--   WITH CHECK (student_id = auth.uid());
+
+-- DROP POLICY IF EXISTS "inf_progress_own" ON inf_session_progress;
+-- CREATE POLICY "inf_progress_own" ON inf_session_progress
+--   FOR ALL TO authenticated
+--   USING (student_id = auth.uid())
+--   WITH CHECK (student_id = auth.uid());
+-- */
 
 -- ================================================================
 -- 유용한 뷰 (교사 대시보드용)

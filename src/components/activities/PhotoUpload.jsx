@@ -8,7 +8,9 @@ export default function PhotoUpload({ activity, saved, onSave, student }) {
 
   const handleFile = async (e) => {
     const file = e.target.files[0]
+    e.target.value = ''   // 같은 사진을 다시 골라도 동작하도록
     if (!file) return
+    if (file.size > 10 * 1024 * 1024) { alert('사진이 너무 커요 (최대 10MB). 다른 사진을 골라주세요.'); return }
 
     // 미리보기
     const reader = new FileReader()
@@ -21,9 +23,13 @@ export default function PhotoUpload({ activity, saved, onSave, student }) {
     const { data, error } = await uploadMedia(student.id, sessionNum, activity.id, file, 'image')
     setUploading(false)
 
-    if (error) { alert('업로드 실패. 다시 시도해보세요.'); return }
-    const url = data?.publicUrl || preview
-    onSave({ imageUrl: url })
+    if (error || !data?.publicUrl) {
+      setPreview(saved?.imageUrl || null)   // 저장 안 된 사진이 저장된 것처럼 보이지 않게 되돌림
+      alert('사진 저장에 실패했어요. 다시 시도해보세요.')
+      return
+    }
+    setPreview(data.publicUrl)
+    onSave({ imageUrl: data.publicUrl })
   }
 
   return (

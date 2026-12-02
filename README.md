@@ -28,4 +28,31 @@
 - **인라인 탐구 자료 뷰어**: PDF 및 고화질 이미지를 앱 내에서 바로 넘겨보거나 확대 보기 가능
 - **인터랙티브 방역우산 시뮬레이터**: 백신 접종률 슬라이더를 조작하여 마을 내 거대 방역우산과 약자(아기) 보호 메커니즘을 체험
 - **멀티모달 학습 도구**: 텍스트(자동저장), 퀴즈(즉시채점), SVG 스케치패드, Web Speech API 음성녹음, 사진 업로드
-- **교사용 실시간 대시보드 (`/teacher`)**: 비밀번호 보호(3406), 실시간 학생 진도율, 상세 제출물 모달, CSV/HTML 다운로드
+- **교사용 대시보드 (`/teacher`)**: 서버측 비밀번호 확인(5회 실패 시 1분 잠금), 화면에서 비밀번호 변경, 5초 자동 갱신, 상세 제출물 모달, CSV/HTML/PDF 다운로드
+
+## 🔐 보안 구조 (2026-12-02 전환)
+```
+학생/교사 브라우저 ──(/api/*, 서명 토큰)──▶ Cloudflare Worker(worker.js) ──(service_role)──▶ Supabase
+```
+- 브라우저 번들에는 Supabase 키·교사 비밀번호가 **없습니다**.
+- 학생: 반·번호·이름으로 로그인 → 30일 학생 토큰 → 자기 데이터만 읽기/쓰기.
+- 교사: 비밀번호를 Worker가 확인 → 12시간 교사 토큰. 변경한 비밀번호는 `inf_teacher_settings`에 해시로 저장.
+- anon 키로는 DB 접근 불가 (`supabase/secure_lockdown.sql`).
+
+### Cloudflare 비밀값 (Workers → 2634infection → Settings → Variables and Secrets, 유형: Secret)
+| 이름 | 값 |
+|---|---|
+| `SUPABASE_URL` | Supabase 프로젝트 URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API Keys → `service_role` (절대 공개 금지) |
+| `TOKEN_SECRET` | 32자 이상 임의 문자열 |
+| `TEACHER_PASSWORD` | 최초 교사 비밀번호 (화면에서 바꾸면 DB 값이 우선) |
+
+### 전환 순서 (수업 없는 시간에)
+1. Supabase SQL Editor에서 `supabase/fix_storage_bucket.sql` 실행 (사진·녹음 업로드 복구)
+2. 위 비밀값 4개 등록
+3. 새 코드 배포 (`npm run build` 후 배포)
+4. 사이트에서 학생 로그인·저장·사진 업로드, `/teacher` 로그인·비밀번호 변경 확인
+5. Supabase SQL Editor에서 `supabase/secure_lockdown.sql` 실행 (anon 직접 접근 차단)
+6. `bash execution/verify_supabase.sh` → 모든 테이블이 0행/차단으로 나오면 완료
+
+> 학생 브라우저에 남은 예전 로그인 정보는 무효 처리되어, 전환 후 한 번 다시 로그인하면 됩니다(기존 기록은 그대로).

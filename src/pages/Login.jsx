@@ -22,7 +22,7 @@ export default function Login({ onLogin }) {
       name: form.name.trim(),
     })
     setLoading(false)
-    if (err) { setError('저장 중 오류가 생겼어요. 다시 시도해보세요.'); return }
+    if (err) { setError(err.status === 400 ? err.message : '접속 중 오류가 생겼어요. 다시 시도해보세요.'); return }
     onLogin(data)
   }
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { supabase, getAllStudents, getStudentFullData, getAllStudentsFullData } from '../lib/supabase'
+import { getAllStudents, getStudentFullData, getAllStudentsFullData, teacherLogin, changeTeacherPassword, hasTeacherSession, clearTeacherSession } from '../lib/supabase'
 import { sessions, UNIT_INFO } from '../data/sessions'
 import {
   downloadAllStudentsHTML,
@@ -8,16 +8,17 @@ import {
   downloadSingleStudentPDF,
 } from '../lib/exportPortfolio'
 
-const TEACHER_PW = import.meta.env.VITE_TEACHER_PASSWORD || ''
-
-if (!TEACHER_PW) {
-  console.warn('[경고] VITE_TEACHER_PASSWORD 환경 변수가 설정되지 않았습니다. 교사 대시보드에 접속할 수 없습니다.')
-}
+const POLL_MS = 5000   // 학생 제출 현황 자동 새로고침 주기
 
 export default function Teacher() {
-  const [auth, setAuth] = useState(false)
+  const [auth, setAuth] = useState(hasTeacherSession)
   const [pwInput, setPwInput] = useState('')
   const [pwError, setPwError] = useState('')
+  const [loggingIn, setLoggingIn] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const [pwModal, setPwModal] = useState(false)
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' })
+  const [pwMsg, setPwMsg] = useState(null) // { ok, text }
   const [students, setStudents] = useState([])
   const [loading, setLoading] = useState(false)
   const [selected, setSelected] = useState(null)
@@ -38,11 +39,14 @@ export default function Teacher() {
 
   const loadStudents = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true)
-    const { data } = await getAllStudents()
-    if (data) setStudents(data)
-    setLastSyncedAt(new Date())
+    const { data, error } = await getAllStudents()
+    if (error?.status === 401) { clearTeacherSession(); setAuth(false); setPwError('다시 로그인해주세요.'); return }
+    if (data) { setStudents(data); setLastSyncedAt(new Date()); setSyncError('') }
+    else if (error) setSyncError(error.message)
     if (!silent) setLoading(false)
   }, [])
+
+  const logout = () => { clearTeacherSession(); setAuth(false); setStudents([]); setSelected(null); setDetail(null) }
 
   const refreshSelectedDetail = useCallback(async (studentId) => {
     if (!studentId) return
@@ -52,42 +56,38 @@ export default function Teacher() {
     }
   }, [])
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault()
-    if (pwInput === TEACHER_PW) { setAuth(true); loadStudents() }
-    else { setPwError('비밀번호가 맞지 않아요.'); setPwInput('') }
+    if (!pwInput) return
+    setLoggingIn(true)
+    const { error } = await teacherLogin(pwInput)
+    setLoggingIn(false)
+    setPwInput('')
+    if (error) { setPwError(error.message || '비밀번호가 맞지 않아요.'); return }
+    setPwError('')
+    setAuth(true)
   }
 
-  // 실시간 구독(Supabase Realtime) + 10초 주기 자동 동기화
+  const handleChangePassword = async (e) => {
+    e.preventDefault()
+    if (pwForm.next !== pwForm.confirm) { setPwMsg({ ok:false, text:'새 비밀번호 두 칸이 서로 달라요.' }); return }
+    if (pwForm.next.length < 4) { setPwMsg({ ok:false, text:'새 비밀번호는 4자 이상이어야 해요.' }); return }
+    const { error } = await changeTeacherPassword(pwForm.current, pwForm.next)
+    if (error) { setPwMsg({ ok:false, text:error.message }); return }
+    setPwForm({ current:'', next:'', confirm:'' })
+    setPwMsg({ ok:true, text:'비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 쓰세요.' })
+  }
+
+  // 로그인 직후 + 주기적 자동 동기화 (DB 직접 구독 대신 서버 API 폴링)
   useEffect(() => {
-    if (!auth || !supabase) return
-
-    const syncAll = (changedStudentId) => {
-      loadStudents({ silent: true })
-      if (selectedIdRef.current && (!changedStudentId || changedStudentId === selectedIdRef.current)) {
-        refreshSelectedDetail(selectedIdRef.current)
-      }
-    }
-
-    const channel = supabase
-      .channel('teacher-dashboard-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_students' }, () => syncAll())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_submissions' }, (payload) => {
-        syncAll(payload.new?.student_id || payload.old?.student_id)
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'inf_session_progress' }, (payload) => {
-        syncAll(payload.new?.student_id || payload.old?.student_id)
-      })
-      .subscribe()
-
+    if (!auth) return
+    loadStudents()
     const timer = setInterval(() => {
-      syncAll()
-    }, 10000)
-
-    return () => {
-      clearInterval(timer)
-      supabase.removeChannel(channel)
-    }
+      if (document.hidden) return
+      loadStudents({ silent: true })
+      if (selectedIdRef.current) refreshSelectedDetail(selectedIdRef.current)
+    }, POLL_MS)
+    return () => clearInterval(timer)
   }, [auth, loadStudents, refreshSelectedDetail])
 
   const openDetail = async (student) => {
@@ -106,7 +106,12 @@ export default function Teacher() {
         new Date(s.created_at).toLocaleDateString('ko-KR')
       ])
     ]
-    const csv = rows.map(r => r.join(',')).join('\n')
+    const esc = (v) => {
+      let t = String(v ?? '')
+      if (/^[=+\-@]/.test(t)) t = "'" + t          // 엑셀 수식 주입 방지
+      return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t
+    }
+    const csv = rows.map(r => r.map(esc).join(',')).join('\r\n')
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
@@ -204,7 +209,7 @@ export default function Teacher() {
               autoComplete="current-password"
             />
             {pwError && <p style={{color:'var(--danger)', fontSize:13, fontWeight:600}}>⚠️ {pwError}</p>}
-            <button className="btn btn-primary" type="submit" style={{justifyContent:'center'}}>접속</button>
+            <button className="btn btn-primary" type="submit" disabled={loggingIn} style={{justifyContent:'center'}}>{loggingIn ? '확인 중...' : '접속'}</button>
           </form>
         </div>
       </div>
@@ -225,12 +230,33 @@ export default function Teacher() {
           <div style={{display:'flex', gap:10, flexWrap:'wrap'}}>
             <button onClick={downloadCSV} className="btn btn-secondary btn-sm">📥 현황 CSV</button>
             <button onClick={openExportModal} className="btn btn-primary btn-sm">📦 결과물 다운로드 (HTML/PDF)</button>
-            <button onClick={() => setAuth(false)} className="btn btn-ghost btn-sm">로그아웃</button>
+            <button onClick={() => { setPwMsg(null); setPwModal(true) }} className="btn btn-ghost btn-sm">🔑 비밀번호 변경</button>
+            <button onClick={logout} className="btn btn-ghost btn-sm">로그아웃</button>
           </div>
         </div>
       </header>
 
+      {pwModal && (
+        <div style={styles.pwOverlay} onClick={() => setPwModal(false)}>
+          <form onClick={e => e.stopPropagation()} onSubmit={handleChangePassword} className="card" style={styles.pwCard}>
+            <h3 style={{fontWeight:900, fontSize:18, marginBottom:4}}>🔑 교사 비밀번호 변경</h3>
+            <input className="input" type="password" autoComplete="current-password" aria-label="현재 비밀번호" placeholder="현재 비밀번호"
+              value={pwForm.current} onChange={e => setPwForm(p => ({...p, current:e.target.value}))} required />
+            <input className="input" type="password" autoComplete="new-password" aria-label="새 비밀번호" placeholder="새 비밀번호 (4자 이상)"
+              value={pwForm.next} onChange={e => setPwForm(p => ({...p, next:e.target.value}))} required />
+            <input className="input" type="password" autoComplete="new-password" aria-label="새 비밀번호 확인" placeholder="새 비밀번호 한 번 더"
+              value={pwForm.confirm} onChange={e => setPwForm(p => ({...p, confirm:e.target.value}))} required />
+            {pwMsg && <p style={{fontSize:13, fontWeight:600, color: pwMsg.ok ? 'var(--secondary)' : 'var(--danger)'}}>{pwMsg.ok ? '✅' : '⚠️'} {pwMsg.text}</p>}
+            <div style={{display:'flex', gap:8, justifyContent:'flex-end'}}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPwModal(false)}>닫기</button>
+              <button type="submit" className="btn btn-primary btn-sm">변경하기</button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <main style={styles.main}>
+        {syncError && <div className="card" style={{marginBottom:16, background:'#FFE5E5', color:'var(--danger)', fontWeight:600}}>⚠️ 최신 현황을 불러오지 못했어요: {syncError} (자동으로 다시 시도합니다)</div>}
         {/* 통계 카드 */}
         <div style={styles.statGrid}>
           {[
@@ -516,6 +542,8 @@ export default function Teacher() {
 }
 
 const styles = {
+  pwOverlay: { position:'fixed', inset:0, background:'rgba(0,0,0,0.35)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:1000, padding:16 },
+  pwCard: { width:'100%', maxWidth:380, display:'flex', flexDirection:'column', gap:12 },
   authWrap: { minHeight:'100vh', display:'flex', alignItems:'center', justifyContent:'center', padding:24 },
   authCard: { background:'white', borderRadius:24, padding:'40px 36px', maxWidth:380, width:'100%', boxShadow:'0 8px 48px rgba(0,0,0,0.1)', textAlign:'center' },
   wrap: { minHeight:'100vh', display:'flex', flexDirection:'column' },

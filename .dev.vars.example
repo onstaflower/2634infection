@@ -1,0 +1,5 @@
+# wrangler dev(로컬 테스트)용 — 실제 값은 .dev.vars 에 (git 제외)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+TOKEN_SECRET=long-random-string
+TEACHER_PASSWORD=your-initial-teacher-password

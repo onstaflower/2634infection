@@ -21,18 +21,21 @@ const LOCK_SECONDS = 60                        // 1분 잠금
 const PBKDF2_ITER = 20000
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, rawEnv) {
     const url = new URL(request.url)
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
+    if (!url.pathname.startsWith('/api/')) return rawEnv.ASSETS.fetch(request)
     try {
-      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.TOKEN_SECRET) {
-        return json({ error: '서버 설정(비밀값)이 완료되지 않았습니다.' }, 500)
+      const { env, problems } = normalizeEnv(rawEnv)
+      if (problems.length) {
+        // 값은 절대 노출하지 않고, 문제 있는 항목 이름만 알려줌
+        console.error('env problems:', problems.join(', '))
+        return json({ error: `서버 설정(비밀값)을 확인해주세요: ${problems.join(', ')}` }, 500)
       }
       return await route(request, env, url)
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status)
-      console.error(err)
-      return json({ error: '서버 오류가 발생했습니다.' }, 500)
+      console.error('unhandled', err?.name, err?.message)
+      return json({ error: '서버 오류가 발생했습니다.', code: err?.name || 'Error' }, 500)
     }
   },
 }
@@ -294,6 +297,31 @@ function timingSafeEqual(a, b) {
   let diff = x.length ^ y.length
   for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] || 0) ^ (y[i] || 0)
   return diff === 0
+}
+
+// ── 환경변수 정리 (복사·붙여넣기 실수 자동 보정) ──────────────────
+function normalizeEnv(raw) {
+  const clean = (v) => (typeof v === 'string' ? v.replace(/^[\s"']+|[\s"']+$/g, '') : '')
+  let supaUrl = clean(raw.SUPABASE_URL)
+  if (supaUrl && !/^https?:\/\//i.test(supaUrl)) supaUrl = `https://${supaUrl}`
+  supaUrl = supaUrl.replace(/\/(rest|storage|auth)\/v1.*$/i, '').replace(/\/+$/, '')
+  const env = {
+    ...raw,
+    SUPABASE_URL: supaUrl,
+    SUPABASE_SERVICE_ROLE_KEY: clean(raw.SUPABASE_SERVICE_ROLE_KEY),
+    TOKEN_SECRET: clean(raw.TOKEN_SECRET),
+    TEACHER_PASSWORD: clean(raw.TEACHER_PASSWORD),
+  }
+  const problems = []
+  try { if (!/\.supabase\.(co|in)$/.test(new URL(env.SUPABASE_URL).hostname)) problems.push('SUPABASE_URL(주소 형식)') }
+  catch { problems.push('SUPABASE_URL(없음/형식 오류)') }
+  const k = env.SUPABASE_SERVICE_ROLE_KEY
+  if (!k) problems.push('SUPABASE_SERVICE_ROLE_KEY(없음)')
+  else if (k.startsWith('sb_publishable_')) problems.push('SUPABASE_SERVICE_ROLE_KEY(공개키가 들어있음 → sb_secret_ 키 필요)')
+  else if (/\s/.test(k)) problems.push('SUPABASE_SERVICE_ROLE_KEY(중간에 공백/줄바꿈)')
+  if (!env.TOKEN_SECRET) problems.push('TOKEN_SECRET(없음)')
+  else if (env.TOKEN_SECRET.length < 16) problems.push('TOKEN_SECRET(너무 짧음)')
+  return { env, problems }
 }
 
 // ── 공통 유틸 ─────────────────────────────────────────────────────

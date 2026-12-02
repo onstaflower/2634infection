@@ -220,7 +220,10 @@ async function checkTeacherPassword(env, settings, input) {
 
 // ── Supabase REST (service_role) ─────────────────────────────────
 function authHeaders(env) {
-  return { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}` }
+  const key = env.SUPABASE_SERVICE_ROLE_KEY
+  // 새 방식 비밀 키(sb_secret_…)는 JWT가 아니므로 apikey 헤더만 보냄 (게이트웨이가 권한 처리)
+  // 예전 방식 service_role 키(eyJ…)는 Authorization 헤더도 함께 보냄
+  return key.startsWith('sb_') ? { apikey: key } : { apikey: key, Authorization: `Bearer ${key}` }
 }
 
 function makeDb(env) {

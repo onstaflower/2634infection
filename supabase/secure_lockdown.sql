@@ -31,7 +31,13 @@ ALTER TABLE inf_media_uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inf_session_progress ENABLE ROW LEVEL SECURITY;
 
 -- 대시보드 뷰도 anon이 못 보게 (뷰는 RLS를 우회할 수 있으므로 권한 회수)
-REVOKE ALL ON inf_teacher_dashboard FROM anon, authenticated;
+-- (뷰가 없는 DB도 있으므로 있을 때만 실행)
+DO $$
+BEGIN
+  IF to_regclass('public.inf_teacher_dashboard') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON public.inf_teacher_dashboard FROM anon, authenticated';
+  END IF;
+END $$;
 
 -- 3) 스토리지: 업로드는 Worker(service_role)만. 학생 브라우저 직접 업로드 정책 제거
 --    (버킷은 public 유지 → 저장된 사진/녹음은 URL로 재생·표시 가능)

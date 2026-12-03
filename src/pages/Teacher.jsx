@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getAllStudents, getStudentFullData, getAllStudentsFullData, teacherLogin, changeTeacherPassword, hasTeacherSession, clearTeacherSession } from '../lib/supabase'
 import { sessions, UNIT_INFO } from '../data/sessions'
+import { summarizeRuns } from '../lib/epidemic'
 import {
   downloadAllStudentsHTML,
   downloadAllStudentsCombinedPDF,
@@ -230,6 +231,7 @@ export default function Teacher() {
           <div style={{display:'flex', gap:10, flexWrap:'wrap'}}>
             <button onClick={downloadCSV} className="btn btn-secondary btn-sm">📥 현황 CSV</button>
             <button onClick={openExportModal} className="btn btn-primary btn-sm">📦 결과물 다운로드 (HTML/PDF)</button>
+            <a href="/sim/qr" target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">📱 시뮬레이터 QR</a>
             <button onClick={() => { setPwMsg(null); setPwModal(true) }} className="btn btn-ghost btn-sm">🔑 비밀번호 변경</button>
             <button onClick={logout} className="btn btn-ghost btn-sm">로그아웃</button>
           </div>
@@ -655,12 +657,12 @@ function renderActivityPreview(act, content) {
     }
 
     case 'simulator': {
-      const res = content.simResult
+      const lines = summarizeRuns(content)
       return (
         <div style={{fontSize:12.5, lineHeight:1.6}}>
-          <div><strong>백신 접종률:</strong> {content.vaccineRate ?? '-'}%</div>
-          <div><strong>결과:</strong> {res ? `전체 ${res.total ?? '-'}명 / 보호 ${res.protected ?? res.safe ?? '-'}명 / 감염 ${res.infected ?? '-'}명` : '기록 없음'}</div>
-          <div><strong>관찰 소감:</strong> {content.observation?.trim() || <span style={styles.detailEmpty}>(미작성)</span>}</div>
+          <div><strong>실험 기록 ({lines.length}번):</strong></div>
+          {lines.length ? <ul style={{margin:'2px 0 6px 18px'}}>{lines.map((l, i) => <li key={i}>{l}</li>)}</ul> : <div style={styles.detailEmpty}>(실험 기록 없음)</div>}
+          <div><strong>관찰 일지:</strong> {content.observation?.trim() || <span style={styles.detailEmpty}>(미작성)</span>}</div>
         </div>
       )
     }

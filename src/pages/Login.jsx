@@ -82,6 +82,8 @@ export default function Login({ onLogin }) {
           </button>
         </form>
 
+        <a href="/sim" style={styles.simLink}>☂️ 로그인 없이 <b>방역우산 실험실</b> 바로 해보기 →</a>
+
         <p style={styles.teacherLink}>
           선생님이신가요?{' '}
           <a href="/teacher" style={{color:'var(--primary)', fontWeight:700, textDecoration:'none'}}>교사 대시보드 →</a>
@@ -106,6 +108,7 @@ const styles = {
   row: { display:'flex', alignItems:'center', gap:12 },
   label: { fontSize:14, fontWeight:700, color:'var(--text-light)', width:36, flexShrink:0 },
   error: { background:'#FFE5E5', color:'var(--danger)', borderRadius:8, padding:'10px 14px', fontSize:14, fontWeight:600 },
+  simLink: { display:'block', textAlign:'center', marginTop:16, padding:'12px 14px', borderRadius:12, background:'#EEF8F2', color:'#2F7D57', fontSize:14, fontWeight:700, textDecoration:'none', border:'1px solid #CDEBDC' },
   teacherLink: { textAlign:'center', marginTop:20, fontSize:13, color:'var(--text-light)' },
 }
 

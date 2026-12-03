@@ -5,6 +5,8 @@ import Home from './pages/Home'
 import Session from './pages/Session'
 import Portfolio from './pages/Portfolio'
 import Teacher from './pages/Teacher'
+import SimPage from './pages/SimPage'
+import SimQr from './pages/SimQr'
 import { loadStudentSession, clearStudentSession } from './lib/supabase'
 
 export default function App() {
@@ -34,6 +36,9 @@ export default function App() {
         student ? <Portfolio student={student} onLogout={logout} /> : <Navigate to="/" replace />
       } />
       <Route path="/teacher" element={<Teacher />} />
+      {/* 로그인 없이 누구나 쓰는 공개 시뮬레이터 */}
+      <Route path="/sim" element={<SimPage />} />
+      <Route path="/sim/qr" element={<SimQr />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

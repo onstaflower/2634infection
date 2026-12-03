@@ -2,6 +2,7 @@ import jsPDF from 'jspdf'
 import html2canvas from 'html2canvas'
 import JSZip from 'jszip'
 import { sessions, UNIT_INFO } from '../data/sessions'
+import { summarizeRuns } from './epidemic'
 
 /** HTML 이스케이프 (XSS 방지) */
 function esc(str) {
@@ -115,17 +116,13 @@ function renderActivityContentHtml(act, content, { isPdfMode = false } = {}) {
     }
 
     case 'simulator': {
-      const rate = content.vaccineRate ?? '-'
-      const res = content.simResult
+      const lines = summarizeRuns(content)
       const obs = content.observation?.trim()
-      const resText = res
-        ? `전체 ${res.total ?? '-'}명 중 보호(안전): ${res.protected ?? res.safe ?? '-'}명 / 감염: ${res.infected ?? '-'}명`
-        : '실험 기록 없음'
       return `
         <div class="answer-box">
-          <div><strong>설정 백신 접종률:</strong> ${esc(rate)}%</div>
-          <div><strong>시뮬레이션 결과:</strong> ${esc(resText)}</div>
-          <div style="margin-top:6px;"><strong>관찰 소감:</strong><br>${obs ? nl2br(obs) : '<span class="muted">(미작성)</span>'}</div>
+          <div><strong>실험 기록 (${lines.length}번):</strong></div>
+          ${lines.length ? `<ul style="margin:2px 0 6px 18px;">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '<div class="muted">(실험 기록 없음)</div>'}
+          <div style="margin-top:6px;"><strong>관찰 일지:</strong><br>${obs ? nl2br(obs) : '<span class="muted">(미작성)</span>'}</div>
         </div>`
     }
 

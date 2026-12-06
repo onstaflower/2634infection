@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { findOrCreateStudent } from '../lib/supabase'
 
 export default function Login({ onLogin }) {
@@ -82,6 +83,13 @@ export default function Login({ onLogin }) {
           </button>
         </form>
 
+        {/* 로그인 없이 바로 시뮬레이터로 */}
+        <div style={styles.orRow}><span style={styles.orLine} /><span>또는</span><span style={styles.orLine} /></div>
+        <Link to="/sim" className="btn btn-lg" style={styles.simBtn}>
+          ☂️ 로그인 없이 방역우산 실험하기
+        </Link>
+        <p style={styles.simHint}>이름 없이 바로 실험해요 · 기록은 저장되지 않아요</p>
+
         <p style={styles.teacherLink}>
           선생님이신가요?{' '}
           <a href="/teacher" style={{color:'var(--primary)', fontWeight:700, textDecoration:'none'}}>교사 대시보드 →</a>
@@ -106,6 +114,10 @@ const styles = {
   row: { display:'flex', alignItems:'center', gap:12 },
   label: { fontSize:14, fontWeight:700, color:'var(--text-light)', width:36, flexShrink:0 },
   error: { background:'#FFE5E5', color:'var(--danger)', borderRadius:8, padding:'10px 14px', fontSize:14, fontWeight:600 },
+  orRow: { display:'flex', alignItems:'center', gap:10, margin:'18px 0 12px', fontSize:12, color:'var(--text-light)', fontWeight:600 },
+  orLine: { flex:1, height:1, background:'var(--border)' },
+  simBtn: { width:'100%', justifyContent:'center', background:'#EEF8F2', color:'#2F7D57', border:'2px solid #9ED3B8', textDecoration:'none', fontWeight:800 },
+  simHint: { textAlign:'center', fontSize:12, color:'var(--text-light)', marginTop:6 },
   teacherLink: { textAlign:'center', marginTop:20, fontSize:13, color:'var(--text-light)' },
 }
 
